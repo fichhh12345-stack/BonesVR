@@ -56,19 +56,25 @@
     <p>• <b>Компьютер и Магазин:</b> касайтесь кнопок на терминалах в мире.</p>
   </div>
 
- <script type="importmap">
+<script type="importmap">
 {
   "imports": {
-    "three": "https://jsdelivr.net",
-    "three/addons/": "https://jsdelivr.net"
+    "three": "...",
+    "three/addons/": "..."
   }
 }
 </script>
 
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
 
-  <script type="module">
-    import * as THREE from 'three';
-    import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+<script type="module">
+const cdn = 'https://' + 'cdn.jsdelivr.net' + '/npm/three@0.160.0/';
+const THREE = await import(cdn + 'build/three.module.js');
+const { VRButton } = await import(cdn + 'examples/jsm/webxr/VRButton.js');
+
 
     // --- СОСТОЯНИЕ ИГРОКА ---
     const state = {
