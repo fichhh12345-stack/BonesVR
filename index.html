@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Seams & Bones — WebXR VR</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #141619;
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      color: #fff;
+    }
+    #overlay {
+      position: absolute;
+      top: 16px;
+      left: 16px;
+      z-index: 10;
+      background: rgba(20, 22, 25, 0.85);
+      padding: 14px 18px;
+      border-radius: 12px;
+      border: 1px solid #3a3f47;
+      max-width: 360px;
+      pointer-events: none;
+    }
+    h1 {
+      margin: 0 0 6px 0;
+      font-size: 20px;
+      color: #f3c64f;
+      letter-spacing: 1px;
+    }
+    p {
+      margin: 4px 0;
+      font-size: 13px;
+      line-height: 1.4;
+      color: #cfd6e0;
+    }
+    .badge {
+      display: inline-block;
+      background: #2b3038;
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: #7ee787;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <div id="overlay">
+    <h1>SEAMS &amp; BONES (VR)</h1>
+    <p>Нажмите <span class="badge">ENTER VR</span> внизу экрана в браузере Meta Quest.</p>
+    <p>• <b>Передвижение:</b> отталкивайтесь руками от пола и стен.</p>
+    <p>• <b>Отрывание:</b> зажмите <b>Grip (боковой курок)</b> рядом с носом, ухом, пальцем, рукой или головой манекена (или своей левой руки) и резко потяните.</p>
+    <p>• <b>Компьютер и Магазин:</b> касайтесь кнопок на терминалах в мире.</p>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com",
+        "three/addons/": "https://unpkg.com"
+      }
+    }
+  </script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+    // --- СОСТОЯНИЕ ИГРОКА ---
+    const state = {
+      bones: 2500,
+      colorHex: 0x5c4033,
+      colorName: 'КОРИЧНЕВЫЙ',
+      nick: 'BONE_MONKEY',
+      roomCode: '1042',
+      roomStatus: 'ONLINE (1/10)',
+      ownedHat: false,
+      ownedSanta: false,
+      equippedHat: 'NONE' // 'NONE' | 'HAT' | 'SANTA'
+    };
+
+    const colors = [
+      { name: 'КОРИЧНЕВЫЙ', hex: 0x5c4033 },
+      { name: 'УГОЛЬНЫЙ', hex: 0x26292e },
+      { name: 'БИРЮЗОВЫЙ', hex: 0x1f8a8c },
+      { name: 'БАГРОВЫЙ', hex: 0x8c2323 },
+      { name: 'ЗОЛОТОЙ', hex: 0xb8860b },
+      { name: 'БЕЛЫЙ МЕХ', hex: 0xd9dce0 }
+    ];
+    let colorIdx = 0;
+
+    const nicks = ['BONE_MONKEY', 'STITCH_APE', 'SKULL_99', 'RIBS_VR', 'JOINT_PRO', 'QUEST_KONG'];
+    let nickIdx = 0;
+
+    // --- СЦЕНА И РЕНДЕРЕР (ОПТИМИЗАЦИЯ QUEST 2) ---
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x1b222c);
+    scene.fog = new THREE.Fog(0x1b222c, 12, 45);
+
+    const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.05, 60);
+    const playerRig = new THREE.Group();
+    playerRig.position.set(0, 0, 3);
+    playerRig.add(camera);
+    scene.add(playerRig);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5)); // Оптимально для Quest 2
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.xr.enabled = true;
+    document.body.appendChild(renderer.domElement);
+    document.body.appendChild(VRButton.createButton(renderer));
+
+    // Освещение (простое и быстрое)
+    const hemiLight = new THREE.HemisphereLight(0xddeeff, 0x332b24, 1.1);
+    scene.add(hemiLight);
+    const dirLight = new THREE.DirectionalLight(0xfff2dd, 0.9);
+    dirLight.position.set(6, 12, 8);
+    scene.add(dirLight);
+
+    // --- ОКРУЖЕНИЕ (АРЕНА + ПАРКУР-БЛОКИ) ---
+    const colliders = []; // { min: Vector3, max: Vector3 }
+
+    function addBox(w, h, d, x, y, z, color, isCollider = true) {
+      const geo = new THREE.BoxGeometry(w, h, d);
+      const mat = new THREE.MeshLambertMaterial({ color });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      scene.add(mesh);
+      if (isCollider) {
+        colliders.push({
+          min: new THREE.Vector3(x - w / 2, y - h / 2, z - d / 2),
+          max: new THREE.Vector3(x + w / 2, y + h / 2, z + d / 2)
+        });
+      }
+      return mesh;
+    }
+
+    // Пол и стены арены
+    addBox(30, 1, 30, 0, -0.5, 0, 0x2d3540, true);
+    addBox(30, 5, 1, 0, 2.5, -15, 0x232931, true);
+    addBox(30, 5, 1, 0, 2.5, 15, 0x232931, true);
+    addBox(1, 5, 30, -15, 2.5, 0, 0x232931, true);
+    addBox(1, 5, 30, 15, 2.5, 0, 0x232931, true);
+
+    // Платформы для лазания руками
+    addBox(2.2, 0.4, 2.2, -4, 1.1, -2, 0x4b5868, true);
+    addBox(2.2, 0.4, 2.2, -6.5, 2.1, -4, 0x5c6b7e, true);
+    addBox(3.0, 0.4, 3.0, -4, 3.2, -7, 0x6f8198, true);
+    addBox(1.2, 3.5, 1.2, 5, 1.75, -3, 0x4b5868, true);
+
+    // --- МАТЕРИАЛЫ ДЛЯ ОБЕЗЬЯНКИ (СШИТЫЙ МЕХ + КОСТИ) ---
+    const furMat = new THREE.MeshLambertMaterial({ color: state.colorHex });
+    const skinMat = new THREE.MeshLambertMaterial({ color: 0xd2a68d });
+    const boneMat = new THREE.MeshLambertMaterial({ color: 0xf4f1ea });
+    const seamMat = new THREE.MeshBasicMaterial({ color: 0x111111 });
+    const jointInnerMat = new THREE.MeshLambertMaterial({ color: 0x8c2d2d }); // Срез ткани
+
+    // Функция создания косточки
+    function createBoneMesh(length = 0.22, radius = 0.025) {
+      const group = new THREE.Group();
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.7, radius * 0.7, length, 8), boneMat);
+      const knob1 = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.25, 8, 8), boneMat);
+      knob1.position.y = length / 2;
+      const knob2 = new THREE.Mesh(new THREE.SphereGeometry(radius * 1.25, 8, 8), boneMat);
+      knob2.position.y = -length / 2;
+      group.add(shaft, knob1, knob2);
+      return group;
+    }
+
+    // Функция создания шляп
+    function createHatGroup(type) {
+      const g = new THREE.Group();
+      if (type === 'HAT') {
+        const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.02, 14), new THREE.MeshLambertMaterial({ color: 0x181818 }));
+        const top = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.16, 0.22, 14), new THREE.MeshLambertMaterial({ color: 0x222222 }));
+        top.position.y = 0.11;
+        const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(0.162, 0.162, 0.04, 14), new THREE.MeshLambertMaterial({ color: 0xd4af37 }));
+        ribbon.position.y = 0.03;
+        g.add(brim, top, ribbon);
+      } else if (type === 'SANTA') {
+        const trim = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.035, 8, 16), new THREE.MeshLambertMaterial({ color: 0xffffff }));
+        trim.rotation.x = Math.PI / 2;
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 14), new THREE.MeshLambertMaterial({ color: 0xcc1b1b }));
+        cone.position.set(0, 0.16, -0.02);
+        cone.rotation.x = -0.25;
+        const pom = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), new THREE.MeshLambertMaterial({ color: 0xffffff }));
+        pom.position.set(0, 0.32, -0.06);
+        g.add(trim, cone, pom);
+      }
+      return g;
+    }
+
+    // --- СБОРКА УНИКАЛЬНОЙ СШИТОЙ ОБЕЗЬЯНКИ (МАНЕКЕН ДЛЯ ТЕСТА И ЗЕРКАЛО ВНЕШНОСТИ) ---
+    const detachableParts = []; // Все части, которые можно схватить и оторвать
+    const loosePhysicsParts = []; // Оторванные части, падающие по физике
+
+    let monkeyDummy = null;
+    let dummyHatAnchor = null;
+
+    function buildMonkeyDummy() {
+      if (monkeyDummy) scene.remove(monkeyDummy);
+      detachableParts.length = 0;
+
+      monkeyDummy = new THREE.Group();
+      monkeyDummy.position.set(0, 0, -1.8);
+      scene.add(monkeyDummy);
+
+      // Торс (с выемками и швами)
+      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.28, 0.68, 12), furMat);
+      torso.position.y = 0.72;
+      monkeyDummy.add(torso);
+
+      // Ребра (видны сквозь полупрозрачный/сшитый шов на груди)
+      for (let i = 0; i < 3; i++) {
+        const rib = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.015, 6, 12, Math.PI), boneMat);
+        rib.position.set(0, 0.84 - i * 0.09, 0.14);
+        monkeyDummy.add(rib);
+      }
+
+      // Внутренний скелет шеи и плеч (остаётся торчать при отрывании!)
+      const spineNeck = createBoneMesh(0.25, 0.03);
+      spineNeck.position.set(0, 1.12, 0);
+      monkeyDummy.add(spineNeck);
+
+      const leftShoulderBone = createBoneMesh(0.32, 0.028);
+      leftShoulderBone.rotation.z = Math.PI / 2.3;
+      leftShoulderBone.position.set(-0.34, 0.92, 0);
+      monkeyDummy.add(leftShoulderBone);
+
+      const rightShoulderBone = createBoneMesh(0.32, 0.028);
+      rightShoulderBone.rotation.z = -Math.PI / 2.3;
+      rightShoulderBone.position.set(0.34, 0.92, 0);
+      monkeyDummy.add(rightShoulderBone);
+
+      // --- ГОЛОВА (ОТРЫВАЕМАЯ) ---
+      const headGroup = new THREE.Group();
+      headGroup.position.set(0, 1.26, 0);
+      monkeyDummy.add(headGroup);
+
+      const skullBase = new THREE.Mesh(new THREE.SphereGeometry(0.21, 14, 14), furMat);
+      const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.13, 12, 12), skinMat);
+      muzzle.position.set(0, -0.04, 0.14);
+      muzzle.scale.set(1.1, 0.85, 0.9);
+
+      // Глаза-пуговицы в стиле сшитой куклы
+      const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), seamMat);
+      eyeL.position.set(-0.07, 0.04, 0.18);
+      const eyeR = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), seamMat);
+      eyeR.position.set(0.07, 0.04, 0.18);
+
+      // Шов через лоб
+      const headSeam = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.22, 0.22), seamMat);
+      headSeam.position.set(0, 0.11, 0.02);
+
+      // Срез шеи снизу головы
+      const neckCut = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.02, 10), jointInnerMat);
+      neckCut.position.y = -0.19;
+
+      headGroup.add(skullBase, muzzle, eyeL, eyeR, headSeam, neckCut);
+dt, 0.014)).multiplyScalar(-0.85);
+playerVel.clampLength(0, 7.5);
+}
+}
+for (const btn of uiButtons) {
+if (btn.cooldown > 0) continue;
+btn.mesh.getWorldPosition(tmpVec2);
+if (handWorldPos.distanceTo(tmpVec2) < 0.13) {
+btn.cooldown = 0.45;
+btn.onClick();
+}
+}
+hs.prevWorldPos.copy(handWorldPos);
+}
+playerVel.y += gravity * dt;
+playerRig.position.addScaledVector(playerVel, dt);
+if (playerRig.position.y < 0) {
+playerRig.position.y = 0;
+playerVel.y = 0;
+playerVel.x *= 0.82;
+playerVel.z *= 0.82;
+}
+playerRig.position.x = Math.max(-13.5, Math.min(13.5, playerRig.position.x));
+playerRig.position.z = Math.max(-13.5, Math.min(13.5, playerRig.position.z));
+for (const item of loosePhysicsParts) {
+item.vel.y += gravity * dt;
+item.mesh.position.addScaledVector(item.vel, dt);
+item.mesh.rotation.x += item.angVel.x * dt;
+item.mesh.rotation.y += item.angVel.y * dt;
+item.mesh.rotation.z += item.angVel.z * dt;
+if (item.mesh.position.y < 0.06) {
+item.mesh.position.y = 0.06;
+item.vel.y *= -0.45;
+item.vel.x *= 0.75;
+item.vel.z *= 0.75;
+item.angVel.multiplyScalar(0.7);
+}
+}
+renderer.render(scene, camera);
+});
+window.addEventListener('resize', () => {
+camera.aspect = window.innerWidth / window.innerHeight;
+camera.updateProjectionMatrix();
+renderer.setSize(window.innerWidth, window.innerHeight);
+});
